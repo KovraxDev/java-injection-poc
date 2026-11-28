@@ -28,13 +28,29 @@ If you join Hypixel, any module that isn't marked as allowed there gets fully un
 
 A module that crashes is turned off on its own. Everything that happens is written to an append-only, hash-chained log.
 
+## Muting mods you already have
+
+Switchboard can also mute ordinary Fabric mods that are installed the normal way, without a restart. Every mod still loads at startup as usual. Switchboard notes everything each mod registers through Fabric API: event listeners, HUD elements and key mappings. `/sb mute <modid>` takes all of that out, and `/sb unmute <modid>` puts it back where it was.
+
+This only goes part of the way, and Switchboard says so. A mod's mixins are applied when the game loads a class, and they can't be removed afterwards. Neither can anything the mod set up by itself, like its own threads. So a muted mod is shown as "partly off: N mixins still active", never as off. For Hypixel this means a muted mod is still a loaded mod. If a mod isn't allowed there, take it out of the mods folder.
+
+How much muting does depends on the mod. In the self-test:
+
+| Mod | Removed by muting | Mixins left running |
+|---|---|---|
+| Kovtils 0.2.0 | 10 listeners, 2 HUD elements, 3 keys | 9 |
+| Skyblocker 6.11.0 | 486 listeners, 22 HUD elements, 22 keys | 110 |
+| AppleSkin 3.0.10 | 1 listener | 8 |
+
+AppleSkin draws its overlay through mixins rather than the HUD API, so muting it changes almost nothing. That's the kind of case the report exists for.
+
 ## Trying it
 
 You need JDK 25.
 
 ```
 cd switchboard
-./gradlew test                    # 26 tests
+./gradlew test                    # 33 tests
 ./gradlew installExampleModule    # builds and signs the example module with a local dev key
 ./gradlew runClient
 ```
@@ -49,6 +65,17 @@ Then, in game:
 /sb unload hello
 ```
 
+For real mods, put their jars in `switchboard/run/mods` (Minecraft 26.x isn't obfuscated, so the normal release jars work in the dev client), then:
+
+```
+/sb mods             # every mod that can be muted, with its hook and mixin counts
+/sb mute kovtils
+/sb inspect kovtils  # each captured hook, and the classes its mixins change
+/sb unmute kovtils
+```
+
+`./gradlew runSelftest` mutes and unmutes every mod in `run/mods`, checks the hooks go and come back in order, writes `run/switchboard-selftest.txt` and quits.
+
 `/sb audit` shows recent log entries and checks the chain. More detail is in [`switchboard/README.md`](switchboard/README.md).
 
 ## What it doesn't do
@@ -56,7 +83,8 @@ Then, in game:
 - **Mixins:** modules can't add them, and they can't use Minecraft classes directly. Everything goes through the API. A new kind of hook means a new core version and a restart. That's the trade that makes clean unloading possible.
 - **Sandboxing:** the bytecode checks make mistakes and sketchy jars obvious, but they aren't a sandbox. Java no longer has one. The signature is what you're really trusting.
 - **Proof for others:** it can't prove to a server or to anyone else what your client is running. Nothing can.
-- **Coverage:** the tests run the core outside the game. I've launched it in a dev client and the signed example module loads, but I haven't played on a server with it.
+- **Undoing real mods:** muting can't remove mixins, and it doesn't cover client commands or packet receivers yet. A mod unmuted mid-game has missed whatever happened while it was muted (joining a server, loading a world), so it may need a rejoin.
+- **Coverage:** the module tests run outside the game, and the mute tests run inside Fabric Loader against real Fabric events. The self-test has passed in a dev client with Kovtils, Skyblocker and AppleSkin installed. I haven't checked muting by hand in a world yet, or played on a server with any of it.
 
 ## Should you use this on Hypixel?
 
