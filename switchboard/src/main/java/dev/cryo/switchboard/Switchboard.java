@@ -12,6 +12,9 @@ import dev.cryo.switchboard.core.HookBus;
 import dev.cryo.switchboard.core.LoadedModule;
 import dev.cryo.switchboard.core.ModuleManager;
 import dev.cryo.switchboard.core.Result;
+import dev.cryo.switchboard.realmods.EventLedger;
+import dev.cryo.switchboard.realmods.RealMods;
+import dev.cryo.switchboard.realmods.SelfTest;
 import dev.cryo.switchboard.security.TrustStore;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,6 +27,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -31,6 +35,7 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -50,6 +55,7 @@ public final class Switchboard implements ClientModInitializer {
 	private static ModuleManager manager;
 	private static HookBus bus;
 	private static AuditLog audit;
+	private static RealMods realMods;
 	private static final KeyMapping[] KEYS = new KeyMapping[HookBus.KEY_SLOTS];
 
 	@Override
@@ -74,6 +80,8 @@ public final class Switchboard implements ClientModInitializer {
 		manager.registerBuiltin(PolicyDemoModule.MANIFEST, PolicyDemoModule::new);
 		for (Result r : manager.rescan()) host.log(r.message());
 		manager.restoreState();
+		realMods = new RealMods(host, audit, dir, () -> Minecraft.getInstance().level != null);
+		manager.onPolicyChange(realMods::onPolicyChange);
 
 		registerHooks();
 		registerKeys();
@@ -104,8 +112,22 @@ public final class Switchboard implements ClientModInitializer {
 				while (KEYS[i].consumeClick()) bus.fireKey(i + 1);
 			}
 		});
-		// Policy is applied on join itself, not queued, so a disallowed module never runs a tick on the server.
-		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> manager.onServerChanged(McHost.address()));
+		// Saved mutes go on once every mod has finished starting up and registered its listeners.
+		ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+			realMods.start();
+			if (SelfTest.requested()) manager.request(() -> {
+				Path out = FabricLoader.getInstance().getGameDir().resolve("switchboard-selftest.txt");
+				boolean ok = SelfTest.run(realMods, out);
+				McHost.LOG.info("self-test {}, see {}", ok ? "passed" : "FAILED", out);
+				client.stop();
+			});
+		});
+		// Policy is applied on join itself, not queued, so a disallowed module never runs a tick on the
+		// server. The early phase runs it before other mods' join listeners, so a mod that gets muted
+		// here doesn't see this join either.
+		Identifier early = Identifier.fromNamespaceAndPath("switchboard", "policy");
+		ClientPlayConnectionEvents.JOIN.addPhaseOrdering(early, Event.DEFAULT_PHASE);
+		ClientPlayConnectionEvents.JOIN.register(early, (handler, sender, client) -> manager.onServerChanged(McHost.address()));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> manager.onServerChanged(""));
 	}
 
@@ -154,6 +176,19 @@ public final class Switchboard implements ClientModInitializer {
 					});
 					return 1;
 				}))
+				.then(ClientCommands.literal("mods").executes(c -> mods()))
+				.then(realModCommand("mute", MUTABLE, id -> realMods.mute(id)))
+				.then(realModCommand("unmute", MUTED, id -> realMods.unmute(id)))
+				.then(ClientCommands.literal("inspect").then(ClientCommands.argument("modid", StringArgumentType.word()).suggests(MUTABLE)
+						.executes(c -> {
+							String id = StringArgumentType.getString(c, "modid");
+							if (!FabricLoader.getInstance().isModLoaded(id)) {
+								McHost.say("§cno installed mod with id " + id);
+								return 0;
+							}
+							for (String line : realMods.inspect(id)) McHost.say("§7" + line);
+							return 1;
+						})))
 				.then(ClientCommands.literal("audit").executes(c -> {
 					int bad = audit.verify();
 					McHost.say(bad == -1 ? "§aaudit log chain intact" : "§caudit log chain broken at line " + bad);
@@ -165,6 +200,27 @@ public final class Switchboard implements ClientModInitializer {
 	private static LiteralArgumentBuilder<FabricClientCommandSource> idCommand(String name, Function<String, Result> op) {
 		return ClientCommands.literal(name).then(ClientCommands.argument("id", StringArgumentType.word()).suggests(IDS)
 				.executes(c -> queue(() -> op.apply(StringArgumentType.getString(c, "id")))));
+	}
+
+	private static final SuggestionProvider<FabricClientCommandSource> MUTABLE = (c, b) ->
+			SharedSuggestionProvider.suggest(RealMods.mutableMods(), b);
+
+	private static final SuggestionProvider<FabricClientCommandSource> MUTED = (c, b) ->
+			SharedSuggestionProvider.suggest(RealMods.mutableMods().stream().filter(realMods::isMuted), b);
+
+	private static LiteralArgumentBuilder<FabricClientCommandSource> realModCommand(String name, SuggestionProvider<FabricClientCommandSource> ids, Function<String, Result> op) {
+		return ClientCommands.literal(name).then(ClientCommands.argument("modid", StringArgumentType.word()).suggests(ids)
+				.executes(c -> queue(() -> op.apply(StringArgumentType.getString(c, "modid")))));
+	}
+
+	private static int mods() {
+		McHost.say("§7installed mods (muting removes Fabric API hooks; mixins stay):");
+		for (RealMods.Status s : realMods.statuses()) {
+			String colour = !s.muted() ? "§a" : s.mixins().mixins() > 0 ? "§e" : "§6";
+			McHost.say(" " + colour + s.id() + " §7" + s.describe());
+		}
+		McHost.say("§8" + EventLedger.events().size() + " events tracked. Fabric API, the game, the loader and Switchboard can't be muted.");
+		return 1;
 	}
 
 	/** Commands never switch modules directly: the change happens at the end of the tick. */

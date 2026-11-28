@@ -12,6 +12,8 @@ dependencies {
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	implementation project(':api')
 
+	// Runs tests inside Fabric Loader (Knot), so Switchboard's mixins on Fabric API apply in tests too.
+	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
 }
@@ -29,6 +31,18 @@ jar { from(project(':api').sourceSets.main.output) }
 
 test {
 	useJUnitPlatform()
+}
+
+// ./gradlew runSelftest: mutes and unmutes every mod in run/mods, checks the hooks go and come back,
+// writes run/switchboard-selftest.txt and quits.
+loom {
+	runs {
+		selftest {
+			inherit client
+			name = "Switchboard self-test"
+			vmArg "-Dswitchboard.selftest=true"
+		}
+	}
 }
 
 // --- Dev workflow: sign the example module with a local dev key and install it into the dev run ---
