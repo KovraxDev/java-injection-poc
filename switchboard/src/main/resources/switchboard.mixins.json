@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "dev.cryo.switchboard.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ArrayBackedEventMixin",
+    "EventPhaseDataAccessor",
+    "HudElementRegistryImplMixin",
+    "KeyMappingHelperMixin",
+    "KeyMappingMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

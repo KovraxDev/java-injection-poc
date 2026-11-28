@@ -10,6 +10,7 @@
   "entrypoints": {
     "client": ["dev.cryo.switchboard.Switchboard"]
   },
+  "mixins": ["switchboard.mixins.json"],
   "depends": {
     "fabricloader": ">=0.19.3",
     "minecraft": "~26.2",

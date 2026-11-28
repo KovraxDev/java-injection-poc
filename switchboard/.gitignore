@@ -7,3 +7,4 @@ out/
 .fabric/
 dist/
 dev-keys/
+logs/

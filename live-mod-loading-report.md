@@ -3,6 +3,8 @@
 
 *Research date: 28 November 2026. Numbers in square brackets such as [3] point to the reading list at the end.*
 
+> **Correction, 28 November 2026.** The first version of this report said applied mixins can't be removed or undone. That was wrong. They can't be removed in place, but a class can be rebuilt from its original bytes without them and redefined. Hotwire [19], a Fabric mod I hadn't found when I wrote this, does exactly that, and it switches real mods off and on inside a world. The TL;DR, §1.1, §1.4, §1.5, §2, §3, §6 and §8 are corrected, and Hotwire, rfmc [20] and Toggle Mods [21] are added as precedent. Facts about Hotwire come from its own README, DEVELOPERS.md, licence file and Modrinth page. I haven't run it.
+
 **Confidence tags**
 - **[V]**: verified against a primary source during this research.
 - **[S]**: secondary source (third-party docs, news, security vendors).
@@ -13,11 +15,11 @@
 
 ## 0. TL;DR
 
-1. **Truly hot-loading arbitrary third-party mods into a running client isn't realistic.** Both Fabric and Forge do their transformation work (Mixin, coremods/ASM) while classes load. The JVM won't let you add fields or methods to classes that are already loaded unless you run a non-standard JVM [1][3]. Registries are frozen after startup [8][9], and mods hold state the loader can't see.
+1. **Hot-loading arbitrary third-party mods into a running client is very hard, but it has been done on Fabric.** Both Fabric and Forge do their transformation work (Mixin, coremods/ASM) while classes load. The JVM won't let you add fields or methods to classes that are already loaded unless you run a non-standard JVM [1][3]. Registries are frozen after startup [8][9], and mods hold state the loader can't see. Hotwire [19] works around the class limits by rebuilding classes and moving new members into helper classes, and it still lists mods that fail in a world. For a small project it isn't realistic.
 2. **A small core mod that loads at startup and owns its toggleable modules is feasible, and it's what the ecosystem already does.** SkyHanni, Skytils, Odin, Lunar/Badlion feature toggles and ChatTriggers modules all work this way [11]. All bytecode hooks get installed once at startup. Modules are plain code that subscribes to the core's hooks and can be enabled, disabled, or even loaded and unloaded through child classloaders.
 3. **Don't use external injection (the attach API) for end users.** It works on Java 8 and Java 21 to 25, but JDK 21+ prints a warning for every dynamically loaded agent and plans to deny it by default [2]. It can only change method bodies [1], and it uses the same technique that cheat injectors and malware use. Hypixel's Watchdog is server-side only and doesn't scan your files [14], so the injector itself probably isn't what gets you banned. Your mod's behaviour and packets are, and an injector makes it much harder to show other people, and yourself, what's actually running.
 4. **On Hypixel, disabling a feature isn't enough. It has to be unhooked.** Hypixel says a mod that's still running can get you punished even if you aren't using its features [14]. A "disable on join" policy therefore has to remove listeners and neutralise hooks, not just hide the UI.
-5. **The hardest unsolved problems** are unloading cleanly (classloader leaks), mixins you can't take back once applied, interactions with other mods' state, and proving to someone else what's loaded when you can't attest the client.
+5. **The hardest problems** are unloading cleanly (classloader leaks), mixins that can't be removed in place (a class can be rebuilt without them and redefined, as Hotwire shows, but that's hard and has limits), interactions with other mods' state, and proving to someone else what's loaded when you can't attest the client.
 
 ---
 
@@ -41,7 +43,7 @@
 | 1.20.5–1.21.x | Java 21 | A warning on every dynamic attach. Since Java 9, a process attaching to itself also needs `-Djdk.attach.allowAttachSelf=true` **[K]**. |
 | 26.1+ | **Java 25** (the official launcher now bundles a Microsoft OpenJDK 25 build) [12] **[V]** | Same as 21. The planned deny-by-default could arrive in any release from here on [2]. |
 
-**Verdict: technically possible, but the wrong tool for a mod manager.** It's fine for debugging your own client. As a way to deliver user-facing modules it's fragile, it gets worse with each JDK, and it can't apply real Mixins.
+**Verdict: technically possible, but the wrong tool for a mod manager.** It's fine for debugging your own client. As a way to deliver user-facing modules it's fragile, it gets worse with each JDK, and on a stock JVM it can only apply rebuilt Mixin output through workarounds like Hotwire's sidecar classes (§1.4). Hotwire avoids the dynamic-attach warning by loading as a launcher agent from its own jar manifest [19].
 
 ### 1.2 DCEVM / JetBrains Runtime enhanced hotswap
 
@@ -64,16 +66,20 @@ A *child* classloader that you create at runtime (`URLClassLoader(parent = game 
 
 - Mixin applies changes as a target class passes through the classloader. Its wiki says mixins are pushed through the transformer chain like ordinary classes, so they must be registered *before the target loads* [13] **[V]**.
 - If a target has already been loaded, Mixin refuses with `MixinTargetAlreadyLoadedException` / `IllegalClassLoadError`. Fabric API issue #5287 shows a real case [13] **[V]**.
-- **Hotswap exception (dev only).** With Mixin's agent attached (`-javaagent:sponge-mixin.jar`, and in some setups `-Dmixin.hotSwap=true`), editing a mixin that *already exists* causes Mixin to re-apply it to its targets by retransformation. It's still bound by the JVM limits in §1.1 unless you run DCEVM [5] **[V wiki / S forum]**. **New** mixin configs can't be added this way, and existing ones can't be cleanly removed.
+- **Hotswap exception (dev only).** With Mixin's agent attached (`-javaagent:sponge-mixin.jar`, and in some setups `-Dmixin.hotSwap=true`), editing a mixin that *already exists* causes Mixin to re-apply it to its targets by retransformation. It's still bound by the JVM limits in §1.1 unless you run DCEVM [5] **[V wiki / S forum]**. **New** mixin configs can't be added this way, and existing ones can't be cleanly removed *by the hotswap path*.
+- **Rebuild and redefine.** An applied mixin can't be stripped out of a loaded class in place. It can be undone another way: keep the original bytes of every class, run Mixin again on them without the mod you want gone, and redefine the loaded class with the result. Hotwire [19] does this on Fabric, using a separate copy of Mixin in its own classloader **[V: Hotwire README; not tested here]**. On a stock JVM the redefinition rules in §1.1 still apply, so new methods go into hidden nestmate "sidecar" classes and new fields into per-object holders, with call sites rewritten through `invokedynamic`. On the JetBrains Runtime the rebuilt class can go in whole **[V: Hotwire README and DEVELOPERS.md]**. Hotwire's own test table lists mods that still fault in a world, so this works for many mods, not all.
 - **Third-party hacks.** *MixinRuntime* patches Mixin's internal processor and class tracker to allow late application [13] **[S, described via DeepWiki]**. *AsmFabricLoader* advertises an API to "unload Mixin classes" [7] **[S/?]**. Both depend on Mixin internals that change between versions and are unlikely to survive other mods' mixins on the same target.
 
-**Verdict:** for production, treat Mixin as **apply once at startup, never remove**. Everything toggleable has to sit *behind* a mixin that checks a flag, never *be* the mixin.
+**Verdict:** for a small project, treat Mixin as **apply once at startup**. Everything toggleable has to sit *behind* a mixin that checks a flag, never *be* the mixin. Removing a mixin later is possible by rebuilding and redefining the class, but it's a large piece of work with its own failure cases. Study Hotwire before trying it.
 
 ### 1.5 Projects that already do partial hot-reloading
 
 | Project | What it does | Status / caveats |
 |---|---|---|
 | **ChatTriggers (CT.js)**, 1.8.9 Forge; ctjs 3.x for modern Fabric | JavaScript modules on a Rhino fork, loaded, unloaded and reloaded in-game (`/ct load`, `/ct unload`, `/ct reload`). It's the most widely used SkyBlock precedent [11] **[S]** | It reloads *scripts*, not jars. Scripts can only use CT's API plus Java reflection. Hypixel treats CT modules like any other mod. |
+| **Hotwire** (Fabric, client-side, in beta; MC 1.21.x and 26.x) [19] | Switches real Fabric mods off and on while the game runs, inside a world, and adds and updates them live. It removes a mod's mixins by rebuilding classes from their original bytes without that mod and redefining them (§1.4). It loads itself as an agent through `Launcher-Agent-Class` in its jar manifest. It journals registrations (event listeners, key binds, packet handlers, HUD layers) and inserts a "tripwire" check at the top of the mod's methods, because it can't simply stop the mod's threads. Stress tests in its README: AppleSkin toggled 500 times, and SkyHanni, Xaero's Minimap, Simple Voice Chat and Essential 200 times each **[V: Hotwire README and Modrinth page; not tested here]** | About 120k downloads on Modrinth. Its test table lists in-world faults (for example Distant Horizons when turned off, Chatting when turned on) and mods it refuses. Some switches save and reopen the world first. It doesn't undo side effects such as files written or natives loaded, and it never switches a fixed list of mods (Fabric API, Sodium, Lithium and others). Licence: PolyForm Strict 1.0.0 with extra terms, so the source is readable but not modifiable or redistributable, apart from the unmodified jar in modpacks **[V: LICENSE.md, my summary, not legal advice]** |
+| **rfmc** (Forge) [20] | A library you copy into a Forge mod. It disables and re-enables other mods at runtime by setting their state and unregistering, then re-registering, their `MinecraftForge.EVENT_BUS` handlers, using reflection **[V: rfmc README]** | Its README targets Forge 1.8.9. I couldn't confirm NeoForge support **[?]**. It says nothing about mixins or other hooks, so they presumably keep running. |
+| **Toggle Mods** (Fabric, client-side) [21] | An in-game menu for switching mods on and off | Changes take effect through "Apply & Relaunch", which restarts the game **[V: Modrinth page]**. It's a mod manager, not live unloading. |
 | **Muto** (Fabric, MC 26.3, Java 25) | Claims add, remove and reload of Fabric mods **from the title screen**. It unfreezes `MappedRegistry` during the reload pass, refuses to reload in a world, and rolls back on failure [7] **[S/?, only the project's own listing]** | Unverified. The fact that it won't reload in-world says something on its own. |
 | **AsmFabricLoader** | Alternative Fabric loader features, including Mixin "unloading" [7] | **[?]** I didn't test it. |
 | **Weave Loader** (Lunar Client 1.8.9 and later) | Mod loader delivered as a **startup `-javaagent`**, launched through Weave-Manager or LCQT [15] **[S]** | It's a *startup* agent, not a live one. Shows that agents are the accepted way into Lunar. |
@@ -81,7 +87,7 @@ A *child* classloader that you create at runtime (`URLClassLoader(parent = game 
 | **Core-plus-modules mods** (SkyHanni, Skytils, Odin, NEU, OneConfig-based mods) | Hundreds of features toggled live from a config GUI | The proven pattern. All code is shipped and hooked at startup. |
 
 ### Why none of this is mainstream (synthesis)
-1. Both loaders are built around *transform at class load* (Mixin, coremods). The JVM can't safely undo that after the fact [1][13].
+1. Both loaders are built around *transform at class load* (Mixin, coremods). Undoing that after the fact means keeping original class bytes, re-running the transformers and redefining classes within the JVM's limits [1][13]. Hotwire shows it can be done [19], but it takes a lot of machinery and still fails for some mods.
 2. Registries are synced to servers and frozen after startup [8][9].
 3. The ecosystem has no unload lifecycle. Fabric's documented `Event` API has `register()` and no unregister [16] **[V: none documented]**. Forge's bus has `unregister` [10], but mods never expect it to be called.
 4. A restart takes 20 to 60 seconds. For most people that cost is smaller than the debugging cost of a half-unloaded mod.
@@ -94,7 +100,7 @@ A *child* classloader that you create at runtime (`URLClassLoader(parent = game 
 | Subsystem | What goes wrong | Live toggle? |
 |---|---|---|
 | **Registries** (blocks, items, entities, sounds, particles) | Fabric and vanilla freeze built-in registries after bootstrap. NeoForge/Forge fire `RegisterEvent` once and then freeze, and IDs are synced with servers [8][9] **[V]**. Adding entries late breaks syncing, saved data, and references other mods cached. Removing entries leaves dangling `Item` objects in inventories and caches. | **Restart.** Client-only SkyBlock mods rarely register content, so this usually doesn't apply to them. |
-| **Mixins / coremod ASM** | They can't be applied after the target class loads, and they can't be removed [13]. | **Restart** for the hook itself. A toggle *behind* a hook is fine. |
+| **Mixins / coremod ASM** | They can't be applied after the target class loads by normal means, and they can't be removed in place [13]. The class can be rebuilt without them and redefined, as Hotwire does [19]. That's hard, bound by the JVM's redefinition rules unless you're on the JetBrains Runtime, and Hotwire's own results include failures. | **Restart** for the hook itself, unless you take on Hotwire-style rebuilding. A toggle *behind* a hook is fine. |
 | **Event bus subscriptions** | Fabric: no documented unregister [16], so a core needs its own dispatcher that supports removal. Forge 1.8.9: `MinecraftForge.EVENT_BUS.unregister(obj)` works if you pass the same instance [10] **[V, forum]**. | **Safe**, if the core owns dispatch. |
 | **Rendering hooks** (HUD, world render, GUI overlays) | Usually event-driven. Risk comes from GL state left dirty mid-frame, cached VBOs, textures and framebuffers not released, and shaders compiled for removed modules. | **Safe** with an `onDisable` that frees resources on the render thread. |
 | **Keybinds** | Vanilla builds the key list when `GameSettings`/`Options` is created, and saves bindings in `options.txt`. Fabric's `KeyBindingHelper` expects registration during init. On 1.8.9, binds are appended to the `keyBindings` array, so late adds technically work but break the Controls screen and saved values **[K]**. | **Hybrid.** Register a fixed pool of keybinds in the core at startup and let modules claim them, or have the core handle keys itself. |
@@ -120,7 +126,8 @@ A child classloader is collected only when *nothing* refers to it. That includes
 - **Dev-environment hotswap** is documented and supported by Fabric (wiki moving to docs.fabricmc.net, "Launching the game: hotswapping classes / mixins") [5] and by the Forge community wiki "Hotswap" page [4]. Its limits are the ones in §1.2.
 - **Fabric Loader** offers no API for adding or removing mods after launch. The loader docs describe discovery and launch-time entrypoints only [7] **[V: none in the docs]**. I **found no official FabricMC, Forge or NeoForge proposal** for runtime unload during this research **[?]: absence of evidence, not a definitive search of every issue tracker**.
 - **Launchers and clients claiming live toggling.** Lunar Client, Badlion and Feather toggle *built-in* modules live. That's the core-plus-modules pattern with closed-source modules **[K]**. Hypixel's rules page confirms they may "forcefully disable disallowed modifications" in such clients [14] **[V]**, which shows server-driven module toggling exists.
-- **Scripting runtimes** (ChatTriggers) are the only widely used SkyBlock precedent for loading *third-party* code live [11].
+- **Live switching of real mods.** Hotwire [19] is the strongest precedent I know of. It turns ordinary Fabric mods off and on inside a world, including their mixins, and adds and updates them live. Its README reports stress tests and lists the mods that still fail **[V: its README; not tested here]**. On Forge, rfmc [20] enables and disables mods at runtime by unregistering their `EVENT_BUS` handlers, which leaves other hooks in place. Toggle Mods [21] offers the switch in game but applies it by relaunching.
+- **Scripting runtimes** (ChatTriggers) are the long-standing SkyBlock precedent for loading *third-party scripts* live [11].
 - **Why it hasn't become mainstream:** see the end of §1.5.
 
 ---
@@ -202,6 +209,7 @@ From **About the Hypixel Watchdog System** (updated about Nov 2026) [14c] **[V]*
 | Startup `-javaagent` (Weave-style) | Only at startup | No | n/a | Yes | Yes | OK | Fine as a *loader*. Not "live". |
 | DCEVM / JBR hotswap | Redefines code only | No lifecycle | Re-applies existing mixins in dev | Poor (Java 8 DCEVM flaky) [5] | Dev only (JBR 17/21) | No | **Dev tool only.** |
 | Late Mixin hacks (MixinRuntime, AsmFabricLoader) | Yes | Claimed | Claimed | ? | ? | Very risky | **Research curiosity.** Don't ship. |
+| Rebuild and redefine (Hotwire) [19] | Yes (adds and updates mod jars) | Yes, including mixins (with listed failures) | Yes, by re-running Mixin and redefining. New members go to sidecars and holders, or straight in on JBR | No (Fabric only) | Fabric yes (1.21.x, 26.x). NeoForge no | In beta, about 120k downloads | **Strongest precedent.** Study it before building a full unloader. Its licence doesn't allow reusing its code. |
 | Title-screen full reload (Muto-style) | Yes | Yes (claimed) | At reload | No known 1.8.9 port | Claimed on 26.3 [7] | Unproven | **Watch it, verify it yourself.** Not mid-game. |
 | Scripting runtime (CT.js-style) | Yes (scripts) | Yes | No (uses host's hooks) | Yes (proven) | Yes (ctjs 3.x) | Proven | **Viable** if you accept a scripting language. |
 | **Core mod plus toggleable modules** (built-in) | Toggle only | Toggle only | All hooks at startup | Yes (proven) | Yes (proven) | Proven | **Recommended baseline.** |
@@ -234,7 +242,7 @@ From **About the Hypixel Watchdog System** (updated about Nov 2026) [14c] **[V]*
 
 **Key design rules**
 1. **Hooks are stable and owned by the core.** For example `onHudRender(ctx)`, `onChatReceived(msg) → Result`, `onTooltip(stack, lines)`, `onTick`, `onWorldRender(ctx)`, `onGuiOpen`, `onKey(slot)`. Each mixin does `if (HookBus.hasListeners(X)) HookBus.fire(X, …)`, which costs almost nothing when unused.
-2. **No mixins in modules, ever.** If a module needs a new hook, that's a core release, and therefore a restart. This one rule removes the unsolvable parts of §1.4.
+2. **No mixins in modules, ever.** If a module needs a new hook, that's a core release, and therefore a restart. This one rule avoids the hardest parts of §1.4.
 3. **Lifecycle contract:** `onLoad(api)`, `onEnable()`, `onDisable()`, `onUnload()`. Everything a module registers goes through a `Registrar` the core tracks per module, so the core can force-unregister everything even if the module's `onDisable` is buggy.
 4. **Classloader isolation.** The module loader's parent is a filtering loader that exposes only `core-api` plus Minecraft and the JDK. Forbid nested classloaders. On unload, the core clears its registrations, `close()`s the loader, and checks with a `WeakReference` plus GC that the loader was collected. If it wasn't, it shows *"module X leaked; restart recommended"*.
 5. **Threads and resources only through the core** (`api.scheduler()`, `api.textures()`), so the core can cancel and free them.
@@ -260,7 +268,7 @@ From **About the Hypixel Watchdog System** (updated about Nov 2026) [14c] **[V]*
 ## 8. Hardest unsolved problems
 
 1. **Leak-free unload in a process full of other people's code.** Minecraft, Fabric API and third-party mods can cache your classes in ways you can't see (§2.8). Detecting leaks is solvable. Guaranteeing there are none isn't.
-2. **Mixins can't be taken back.** No supported mechanism removes an applied mixin or adds one late [13]. Third-party hacks rely on internals.
+2. **Mixins can't be removed in place.** Neither Mixin nor the loaders offer a supported way to remove an applied mixin or add one late [13]. A class can be rebuilt from its original bytes without the mixin and redefined, and Hotwire [19] does this for real mods. It's hard: on a stock JVM new members need sidecar classes and holders, the mod's threads and side effects still have to be dealt with, and Hotwire's own results include mods that fault in a world.
 3. **Interactions between mods.** Toggling a module changes the behaviour other mods see, and no loader models that dependency.
 4. **No remote attestation.** You can't prove to a server, or to yourself after malware, which code is running. Signatures only prove what the loader *intends*.
 5. **The future of the JVM.** Dynamic agents are being phased out [2] and the SecurityManager is gone **[K]**. In-process sandboxing for Java isn't coming back. Isolation would mean running modules out of process, which kills rendering hooks.
@@ -296,6 +304,11 @@ From **About the Hypixel Watchdog System** (updated about Nov 2026) [14c] **[V]*
 **Loaders using agents**
 15. Weave-MC: https://github.com/Weave-MC · Lunar Client Qt: https://github.com/Youded-byte/lunar-client-qt
 
+**Live switching of real mods (added in the 28 Nov 2026 correction)**
+19. Hotwire: https://modrinth.com/mod/irenehotwire · source, README, DEVELOPERS.md and LICENSE.md: https://github.com/dearIrene/hotwire-public
+20. rfmc: https://github.com/megyssstaa/rfmc
+21. Toggle Mods: https://modrinth.com/mod/mod-toggle
+
 **Security**
 17. fractureiser investigation (primary): https://github.com/fractureiser-investigation/fractureiser/ · Bitdefender analysis: https://www.bitdefender.com/blog/labs/infected-minecraft-mods-lead-to-multi-stage-multi-platform-infostealer-malware
 18. Check Point, Stargazers Minecraft mod malware (2025): https://research.checkpoint.com/2025/minecraft-mod-malware-stargazers/ · MaksStealer (Gridinsoft): https://blog.gridinsoft.com/maksstealer-malware-analysis-removal/ · WeirdUtils: https://blog.mmpa.info/posts/weirdutils · Hypixel-community safety guide: https://hydocs.github.io/safety-guide
@@ -305,5 +318,6 @@ From **About the Hypixel Watchdog System** (updated about Nov 2026) [14c] **[V]*
 ### Gaps in this research
 - I didn't search every issue on the FabricMC, Forge and NeoForge trackers. The "no official proposal" claim (§3) is only as good as the searches I ran.
 - Muto, AsmFabricLoader and MixinRuntime are described from their own listings or third-party summaries, not tested.
+- Hotwire, rfmc and Toggle Mods are described from their own READMEs and listings, not tested. I missed Hotwire in the first version of this report, which is a sign the precedent search wasn't thorough.
 - Lunar/Badlion anti-tamper and terms-of-service positions on agent injection weren't confirmed from primary sources.
 - Facts tagged **[K]** (Java 8 `tools.jar`, `allowAttachSelf`, `DisableAttachMechanism`, SecurityManager removal, keybind internals) are standard but weren't re-cited here.

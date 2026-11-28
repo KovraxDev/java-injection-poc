@@ -5,12 +5,9 @@ import dev.cryo.switchboard.audit.AuditLog;
 import dev.cryo.switchboard.security.BytecodeScanner;
 import dev.cryo.switchboard.security.TrustStore;
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,9 +18,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -56,6 +53,7 @@ public final class ModuleManager {
 	private final ConcurrentLinkedQueue<Runnable> queue = new ConcurrentLinkedQueue<>();
 	private final List<PendingUnload> pending = new ArrayList<>();
 	private String serverTag;
+	private final List<Consumer<String>> serverListeners = new ArrayList<>();
 
 	private static final class PendingUnload {
 		final String id;
@@ -371,6 +369,12 @@ public final class ModuleManager {
 		}
 		if (!off.isEmpty()) host.notify("off on " + tag + ": " + String.join(", ", off));
 		if (!back.isEmpty()) host.notify("back on: " + String.join(", ", back));
+		for (Consumer<String> l : serverListeners) l.accept(tag);
+	}
+
+	/** Told the new policy tag (null for none) whenever it changes, right after modules are handled. */
+	public void onPolicyChange(Consumer<String> listener) {
+		serverListeners.add(listener);
 	}
 
 	/** Enables whatever was on last session (call once after loading, before joining a server). */
@@ -402,24 +406,12 @@ public final class ModuleManager {
 	// ---------------------------------------------------------------- state
 
 	private void readState() {
-		if (!Files.isRegularFile(stateFile)) return;
-		Properties p = new Properties();
-		try (Reader r = Files.newBufferedReader(stateFile, StandardCharsets.UTF_8)) {
-			p.load(r);
-		} catch (IOException e) {
-			return;
-		}
-		wanted.addAll(ModuleManifest.tags(p.getProperty("enabled", "")));
+		wanted.addAll(ModuleManifest.tags(StateFile.read(stateFile).getProperty("enabled", "")));
 	}
 
 	private void saveState() {
-		Properties p = new Properties();
-		p.setProperty("enabled", String.join(",", wanted));
 		try {
-			Files.createDirectories(stateFile.getParent());
-			try (Writer w = Files.newBufferedWriter(stateFile, StandardCharsets.UTF_8)) {
-				p.store(w, "modules switched on by the player");
-			}
+			StateFile.put(stateFile, "enabled", String.join(",", wanted));
 		} catch (IOException e) {
 			host.log("could not save " + stateFile + ": " + e);
 		}
