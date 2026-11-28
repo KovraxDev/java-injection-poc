@@ -49,7 +49,7 @@ Mods load at startup as normal. Switchboard watches what each one registers, and
 
 **Keys.** Keys registered through `KeyMappingHelper` stay in Controls with their bindings, but `isDown` and `consumeClick` return false while their mod is muted. Presses made while muted are dropped, not saved up. Mods that read the keyboard directly aren't covered.
 
-**What stays running.** Mixins, and anything the mod set up without Fabric API. `MixinCensus` reads the mixin configs listed in the mod's `fabric.mod.json` (and in any mods nested inside it) and counts the mixins and the classes they target. `/sb mods` shows each muted mod as `partly off: 14 events, 2 HUD, 3 keys removed; 9 mixins still active`. A plugin can skip some declared mixins at load time, so this count is what the mod asked for, not a live reading.
+**What stays running.** Mixins, and anything the mod set up without Fabric API. Switchboard doesn't remove mixins. Removing them means rebuilding each target class without them and redefining it, which [Hotwire](https://github.com/dearIrene/hotwire-public) does and Switchboard doesn't attempt. `MixinCensus` reads the mixin configs listed in the mod's `fabric.mod.json` (and in any mods nested inside it) and counts the mixins and the classes they target. `/sb mods` shows each muted mod as `partly off: 14 events, 2 HUD, 3 keys removed; 9 mixins still active`. A plugin can skip some declared mixins at load time, so this count is what the mod asked for, not a live reading.
 
 **Timing and state.** Saved mutes are applied at `CLIENT_STARTED`. By then each mod's initialiser has already run, and anything it did during startup has happened. Commands are queued and applied at the end of the tick. The player's mutes are saved as `mutedMods` in `state.properties`, next to `enabled`. Each change is written to `audit.log`. A mod unmuted while you're in a world missed whatever happened while it was muted, so Switchboard tells you to rejoin if it misbehaves.
 
@@ -83,7 +83,7 @@ For real use, sign with your own key using `SignTool` (`keygen`, `sign`, `hash`)
 
 ## Limits (by design)
 
-- Muting a real mod can't remove its mixins, so it's never the same as uninstalling it.
+- Muting a real mod doesn't remove its mixins, so it's never the same as uninstalling it. Removing them is possible (Hotwire rebuilds and redefines the classes), but it's out of scope here.
 - Modules can't add mixins or touch Minecraft types. A new kind of hook means a new core release and a restart.
 - The code policy narrows what a module can reach. It isn't a sandbox: Java has no in-process security boundary any more, so trust comes from the signature.
 - The audit chain catches careless edits, but not someone who rewrites the whole file.

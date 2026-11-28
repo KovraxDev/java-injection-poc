@@ -4,7 +4,7 @@ Can you load, turn on, turn off and unload Minecraft mods while the game is runn
 
 I wanted a real answer for Hypixel SkyBlock mods, so I did two things. I researched what the JVM, Fabric, Forge and Mixin actually allow. Then I built a small proof of concept to see how far it goes in practice.
 
-Short version: injecting arbitrary mods into a running client isn't realistic. A small core mod that loads at startup and swaps its own modules in and out is very realistic, and that's what this repo does.
+Short version: injecting arbitrary mods into a running client is very hard. It has been done on Fabric (see "Prior work" below), but not with a small project like this one. A small core mod that loads at startup and swaps its own modules in and out is very realistic, and that's what this repo does.
 
 ## What's here
 
@@ -32,7 +32,7 @@ A module that crashes is turned off on its own. Everything that happens is writt
 
 Switchboard can also mute ordinary Fabric mods that are installed the normal way, without a restart. Every mod still loads at startup as usual. Switchboard notes everything each mod registers through Fabric API: event listeners, HUD elements and key mappings. `/sb mute <modid>` takes all of that out, and `/sb unmute <modid>` puts it back where it was.
 
-This only goes part of the way, and Switchboard says so. A mod's mixins are applied when the game loads a class, and they can't be removed afterwards. Neither can anything the mod set up by itself, like its own threads. So a muted mod is shown as "partly off: N mixins still active", never as off. For Hypixel this means a muted mod is still a loaded mod. If a mod isn't allowed there, take it out of the mods folder.
+This only goes part of the way, and Switchboard says so. A mod's mixins are applied when the game loads a class, and Switchboard's muting doesn't remove them. They can't be taken out of a loaded class in place. Removing them means rebuilding the class without them and redefining it, which Hotwire does and Switchboard doesn't. Muting also doesn't stop anything the mod set up by itself, like its own threads. So a muted mod is shown as "partly off: N mixins still active", never as off. For Hypixel this means a muted mod is still a loaded mod. If a mod isn't allowed there, take it out of the mods folder.
 
 How much muting does depends on the mod. In the self-test:
 
@@ -43,6 +43,18 @@ How much muting does depends on the mod. In the self-test:
 | AppleSkin 3.0.10 | 1 listener | 8 |
 
 AppleSkin draws its overlay through mixins rather than the HUD API, so muting it changes almost nothing. That's the kind of case the report exists for.
+
+## Prior work
+
+Other people got further on real mods than this repo does.
+
+- **[Hotwire](https://modrinth.com/mod/irenehotwire)** ([source](https://github.com/dearIrene/hotwire-public)) is a Fabric client mod, in beta, with about 120k downloads. It turns real Fabric mods off and on while you're in a world, and adds and updates them live. It does remove a mod's mixins: it keeps every class's original bytes, runs Mixin again without the disabled mod, and redefines the rebuilt classes. It also journals the mod's registrations and guards the mod's methods against its leftover threads. Its README reports stress tests (AppleSkin toggled 500 times, several large mods 200 times each) and lists the mods that still fail in a world. Its licence lets you read the source but not modify or redistribute it.
+- **[rfmc](https://github.com/megyssstaa/rfmc)** is a Forge library that disables and re-enables mods at runtime by unregistering their event bus handlers.
+- **[Toggle Mods](https://modrinth.com/mod/mod-toggle)** lets you switch Fabric mods in game, then relaunches the game to apply the change.
+
+Hotwire does more than Switchboard. It unloads a mod fully, mixins included, and it has been tested on far more mods. If you want to switch real mods on and off, look at it first.
+
+Switchboard looks at a narrower problem: staying within a server's rules. It mutes mods on its own when you join a server that hasn't allowed them. External modules must be signed by a key you trust, and can be pinned by hash. Every change goes into a hash-chained audit log. And it tells you plainly what is still running after a mute, instead of calling the mod off. None of this is unique to Switchboard, and it's a proof of concept, not a finished tool.
 
 ## Trying it
 
@@ -83,7 +95,7 @@ For real mods, put their jars in `switchboard/run/mods` (Minecraft 26.x isn't ob
 - **Mixins:** modules can't add them, and they can't use Minecraft classes directly. Everything goes through the API. A new kind of hook means a new core version and a restart. That's the trade that makes clean unloading possible.
 - **Sandboxing:** the bytecode checks make mistakes and sketchy jars obvious, but they aren't a sandbox. Java no longer has one. The signature is what you're really trusting.
 - **Proof for others:** it can't prove to a server or to anyone else what your client is running. Nothing can.
-- **Undoing real mods:** muting can't remove mixins, and it doesn't cover client commands or packet receivers yet. A mod unmuted mid-game has missed whatever happened while it was muted (joining a server, loading a world), so it may need a rejoin.
+- **Undoing real mods:** Switchboard's muting doesn't remove mixins. That can be done, by rebuilding and redefining the classes as Hotwire does, but Switchboard doesn't try. Muting also doesn't cover client commands or packet receivers yet. A mod unmuted mid-game has missed whatever happened while it was muted (joining a server, loading a world), so it may need a rejoin.
 - **Coverage:** the module tests run outside the game, and the mute tests run inside Fabric Loader against real Fabric events. The self-test has passed in a dev client with Kovtils, Skyblocker and AppleSkin installed. I haven't checked muting by hand in a world yet, or played on a server with any of it.
 
 ## Should you use this on Hypixel?
