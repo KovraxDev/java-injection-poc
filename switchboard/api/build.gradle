@@ -1,0 +1,5 @@
+// The module API: the only classes a module can see. No Minecraft types, so modules
+// don't break when the game updates and can't reach into the game except through it.
+plugins { id 'java-library' }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+tasks.withType(JavaCompile).configureEach { it.options.release = 25 }

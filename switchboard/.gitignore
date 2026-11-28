@@ -1,0 +1,9 @@
+.gradle/
+build/
+run/
+out/
+.idea/
+*.iml
+.fabric/
+dist/
+dev-keys/

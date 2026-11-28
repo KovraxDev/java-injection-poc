@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "switchboard",
+  "version": "${version}",
+  "name": "Switchboard",
+  "description": "Proof of concept: a small core that installs fixed hooks at startup and switches signed, toggleable modules on and off (and loads or unloads them) without restarting the game.",
+  "authors": ["Kovrax"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.cryo.switchboard.Switchboard"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

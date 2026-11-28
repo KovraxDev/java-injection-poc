@@ -1,0 +1,56 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = "${project.mod_version}+${project.minecraft_version}"
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	implementation project(':api')
+
+	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
+}
+
+processResources {
+	inputs.property "version", project.version
+	filesMatching("fabric.mod.json") { expand "version": project.version }
+}
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
+
+// The API classes ship inside the core jar: modules link against them through the core's classloader.
+jar { from(project(':api').sourceSets.main.output) }
+
+test {
+	useJUnitPlatform()
+}
+
+// --- Dev workflow: sign the example module with a local dev key and install it into the dev run ---
+def devKeys = layout.projectDirectory.dir('dev-keys')
+def runConfig = layout.projectDirectory.dir('run/config/switchboard')
+
+tasks.register('devKey', JavaExec) {
+	description = 'Creates dev-keys/dev.key + dev.pub (Ed25519) once.'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.cryo.switchboard.security.SignTool'
+	args 'keygen', devKeys.asFile.path, 'dev'
+	onlyIf { !devKeys.file('dev.key').asFile.exists() }
+}
+
+tasks.register('installExampleModule', JavaExec) {
+	description = 'Builds, signs and installs the example module into run/config/switchboard.'
+	dependsOn 'devKey', ':example-module:jar'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.cryo.switchboard.security.SignTool'
+	def jarTask = project(':example-module').tasks.named('jar')
+	doFirst {
+		args 'install', devKeys.file('dev.key').asFile.path, devKeys.file('dev.pub').asFile.path,
+				jarTask.get().archiveFile.get().asFile.path, runConfig.asFile.path
+	}
+}

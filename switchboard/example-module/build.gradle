@@ -1,0 +1,8 @@
+// An external module: a plain jar built against the API only. ./gradlew installExampleModule
+// signs it with the dev key and drops it into run/config/switchboard/modules.
+plugins { id 'java' }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
+dependencies { compileOnly project(':api') }
+base { archivesName = 'hello-module' }
+version = '1.0.0'
